@@ -3,7 +3,9 @@
 | Capability | State |
 | --- | --- |
 | Dashboard, seven workspace views, request forms and parameter export | Implemented locally with React, TypeScript and FastAPI. |
-| Deterministic readiness evaluation | Fifteen Python checks execute against saved request inputs or structured resource evidence. Individual findings carry status, severity, provenance, remediation, and privilege requirements. |
+| Deterministic readiness evaluation | Twenty-two Python checks distinguish identity configuration, token acceptance, role mode and repository scope, manifest availability, propagation, firewall, private endpoint reachability and DNS. Individual findings keep provenance and diagnostic status. |
+| Infrastructure topology and guided demo | Backend findings drive each node and connection. The walkthrough includes evidence, Bicep preview, simulated remediation, rerun, deployment and filtered audit history. Reset starts a fresh run and retains earlier activity. |
+| Desired state and snapshots | Request edits preserve observed evidence. The Infrastructure comparison and bounded versioned JSON import/export accept synthetic snapshots and keep approvals in the workspace. |
 | ACR remediation, deployment, production approval and rollback | Simulated. Local evidence, traffic, revision health, events, and approvals reset on restart. |
 | Azure Bicep | Real Azure resource and role definitions. The local compiler and parameter checks validate templates without an Azure session. |
 | GitHub Actions | Manual CI and Azure deployment definitions. Repository switches default to off. The Azure workflow and all privileged commands remain unexecuted. |
@@ -12,11 +14,11 @@
 
 ## Local verification
 
-- 58 Python tests and 6 Playwright tests passed. Browser coverage includes the ACR remediation flow, request editing and export, production review, revision rollback, mobile navigation, and automated accessibility checks for the overview and scenario dialog.
-- Ruff, ESLint, TypeScript, the production frontend build, Python and npm dependency audits, actionlint, and Compose configuration validation passed.
+- 90 Python tests and 9 Playwright tests passed. Browser coverage includes the guided red-to-green flow, demo reset and audit, snapshot round-trip, existing release flows, and automated accessibility checks on desktop and mobile.
+- Ruff, ESLint, TypeScript, the frontend production build, dependency audits, actionlint, Bash syntax, the local release authorization guard, and Compose configuration validation passed.
 - The standalone Bicep CLI compiled both entry points and all six example parameter files. The exported parameters from a saved request passed the same local contract check.
 - The Docker daemon was unavailable during verification. Container builds and image vulnerability scans are configured in local CI and remain unverified on this machine.
 
 ## Boundaries
 
-The role evaluator checks the normalized registry-scope grant evidence it receives. An adapter with inherited roles or arbitrary Azure conditions must resolve and represent those cases explicitly. Private networking findings are evidence-driven configuration checks. They do not perform live DNS, image pulls, or runtime health checks. The app serves one local workspace with an in-memory audit history. Central private networking, Entra federation, protected GitHub environment controls, and real rollout health must be verified in a separately authorized environment.
+The role evaluator handles direct known built-in grants and exact repository conditions in normalized snapshots. Inherited scopes, custom roles, and unsupported conditions require separate review. The simulation evaluates recorded connectivity and propagation signals and has no network probe or live Azure adapter. The app serves one local workspace with an in-memory audit history. The future release reads Azure platform probe state instead of calling an app-internal endpoint from CI. Azure runner connectivity, the revision API’s zero-traffic response, effective registry access and rollout remain unverified.

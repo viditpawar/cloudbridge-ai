@@ -1,13 +1,17 @@
-# Three-minute demonstration
+# Three-minute Guided Demo
 
-| Time | Action | What to say |
+| Time | On screen | What to explain |
 | --- | --- | --- |
-| 0:00–0:30 | Open the overview and select **Demo scenarios → Missing ACR pull authorization**. | A private image pull crosses Container Apps, managed identity, and registry authorization. A missing link can delay an otherwise healthy workload. CloudBridge checks those links from local Azure configuration evidence. |
-| 0:30–1:10 | Select **Run readiness checks**. Read **Deployment blocked**, then show **ACR-002** for Healthcare Policy Assistant in Development. | The identity exists, is attached to the app, and is selected for registry authentication. The registry snapshot lists no compatible pull assignment for the identity’s principal. |
-| 1:10–1:55 | Select **Review proposed Bicep change**. Show the role, registry scope, principal ID, and review owner. | The conventional registry uses AcrPull at registry scope. An ABAC-enabled registry uses Container Registry Repository Reader with an exact repository condition. Central Cloud Engineering owns the privileged change. |
-| 1:55–2:25 | Select **Apply simulated change**, then run readiness again. Show **ACR-002 Passed** and **Configuration ready**. | The application updated the local role-assignment evidence and reran the same Python rules. The check confirms configuration readiness. A live image pull and runtime health require separate verification. |
-| 2:25–3:00 | Select **View deployment**, then **Simulate deployment**. Show the healthy revision. If time permits, load **Failed application revision** and select **Simulate rollback**. | The workspace records simulated release and rollback events. Production also has a separate example approval gate. The local demo has a $0.00 cloud cost. |
+| 0:00–0:30 | From the overview, select **Guided Demo**, then **Run readiness checks**. | Healthcare Policy Assistant uses a private ACR image. A request can point to the correct registry and identity while the image pull is still blocked. |
+| 0:30–1:05 | Select **Inspect failed connection** or the red **Pull authorization** arrow. | The app-to-identity binding passes. **ACR-002** shows the identity and target repository have no compatible pull grant in the synthetic snapshot. |
+| 1:05–1:45 | In the evidence panel, select **Review Bicep**. Show the role, registry scope, and review owner, then select **Apply simulated change**. | Conventional RBAC uses AcrPull at registry scope. The ABAC fixture proposes Container Registry Repository Reader scoped to the exact repository. A reported failure does not justify granting write access or broader scope. |
+| 1:45–2:10 | Run readiness again. Show the connection turning green and **Configuration ready**. | Green comes from the recomputed ACR-002 result. Registry network, propagation, and image availability are evaluated separately using local evidence. |
+| 2:10–3:00 | Select **View deployment → Simulate deployment → View demo audit history**. Show the role assignment, validation, and deployment events, then use **Reset demo**. | Reset starts a fresh fixture and keeps completed runs in workspace history. Live connectivity, publication, and runtime health require separate Azure verification. |
 
-Load a new copy of any scenario to repeat the demonstration. Restart the server to restore the original dashboard seed data.
+For a follow-up question about drift, load **Configuration drift** from **Demo scenarios**. **Infrastructure** shows the desired region and owner next to the independent observations. **Readiness Checks** shows Unknown for the missing regional data endpoint DNS evidence.
 
-![ACR-002 blocking the simulated image pull](images/acr-readiness.png)
+![Failed pull authorization with topology evidence](images/acr-readiness.png)
+
+![Passing pull authorization after simulated remediation](images/acr-revalidated.png)
+
+[Configuration drift comparison](images/configuration-drift.png) · [Mobile topology](images/mobile-topology.png)

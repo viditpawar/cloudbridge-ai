@@ -8,7 +8,7 @@ flowchart LR
     Store --> Adapter["EvidenceAdapter protocol"]
     Adapter --> Fixture["Deterministic simulated Azure evidence"]
     Store --> Engine["Python readiness rules"]
-    Engine --> Report["Findings, evidence and outcome"]
+    Engine --> Report["Findings, evidence and topology status"]
     Store --> Proposal["Local RBAC proposal and parameter export"]
     Proposal --> IaC["Bicep compiled locally"]
     IaC -. "Separate authorized release" .-> Release["Manual Azure deployment workflow"]
@@ -18,8 +18,8 @@ flowchart LR
 
 - **Frontend** renders server-returned state, opens scenario fixtures, validates form fields, and drives request, remediation, approval, and rollout actions.
 - **FastAPI** validates request shape and delegates state transitions to the workspace service. The workspace serializes synchronous operations with a lock and returns a coherent snapshot.
-- **Evidence adapter** supplies identity resource IDs, principal IDs, registry mode, role assignments, tags, probes, monitoring, and network indicators. Its contract is independent of the frontend and of Azure SDKs.
-- **Validation engine** evaluates 15 rules using the request, evidence, and example policies. Failed and unknown blocking checks prevent progress. A production approval finding alone produces the review state.
+- **Evidence adapter** selects an independent fixture using the scenario or initial environment. Edits change the desired request, while the captured identity, tags, configuration, and runtime indicators remain as observed until a snapshot is imported or an explicit simulation action changes it.
+- **Validation engine** evaluates 22 rules using the request, evidence, and example policies. Failed and unknown blocking checks prevent progress. A production approval finding alone produces the review state. The topology maps nodes and connections to rule IDs and applies their returned status.
 - **IaC** separates the foundation from the application revision. This allows the registry and pull assignment to converge before a release depends on them.
 
 ## Identity and evidence

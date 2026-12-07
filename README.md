@@ -36,13 +36,15 @@ If a local Docker Engine or compatible Compose setup is already available, `dock
 
 ## Demo
 
-Open **Demo scenarios → Missing ACR pull authorization**. Run the readiness checks and inspect **ACR-002**. Review the proposed Bicep, apply the simulated assignment, and run the checks again. The corrected configuration can now progress to deployment simulation. The ABAC scenario proposes a repository-scoped reader instead of legacy registry permissions. The workspace also includes identity, tagging, exposure, health, monitoring, incomplete evidence, production review, and failed-revision scenarios.
+Open **Guided Demo** and run readiness checks. Inspect the red **Pull authorization** connection, review the proposed Bicep, apply the simulated assignment, and rerun the checks. A passing **ACR-002** turns the connection green. Simulate a deployment, inspect its audit history, or reset the demonstration with a fresh fixture.
+
+Use **Demo scenarios** to isolate mismatched ABAC conditions, token audience policy, image availability, propagation, firewall, private endpoint reachability, and DNS. **Infrastructure** compares the desired request with an independent snapshot and supports versioned synthetic JSON import and export.
 
 [Three-minute walkthrough](docs/demo-script.md)
 
 ## Architecture
 
-React and TypeScript render the workspace. FastAPI and Pydantic validate requests and expose lifecycle actions. Fifteen deterministic Python rules consume normalized evidence from a simulated Azure adapter. A separate Bicep foundation provisions the registry, identity, Azure Container Apps environment and Log Analytics in a separately authorized cloud context. A second template consumes that foundation and deploys an application revision by image reference.
+React and TypeScript render the workspace. FastAPI and Pydantic validate requests and expose lifecycle actions. Twenty-two deterministic Python rules consume normalized evidence from a simulated Azure adapter and supply findings to the topology. A separate Bicep foundation provisions the registry, identity, Azure Container Apps environment and Log Analytics in a separately authorized cloud context. A second template consumes that foundation and deploys an application revision by image reference.
 
 [Architecture](docs/architecture.md) · [Technical walkthrough](docs/technical-walkthrough.md) · [Security and governance](docs/security.md)
 
