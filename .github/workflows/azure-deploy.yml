@@ -1,0 +1,76 @@
+name: Azure deployment (disabled by default)
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Protected Azure environment
+        type: choice
+        required: true
+        options:
+          - development
+          - staging
+          - production
+      operation:
+        description: Infrastructure preview or release
+        type: choice
+        required: true
+        options:
+          - what-if
+          - release
+      authorization:
+        description: Type AUTHORIZED-AZURE-DEPLOYMENT after explicit cost and change approval
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && vars.AZURE_DEPLOYMENT_ENABLED == 'true' && inputs.authorization == 'AUTHORIZED-AZURE-DEPLOYMENT'
+    runs-on: [self-hosted, linux, cloudbridge-azure]
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: azure-release-${{ inputs.environment }}
+      cancel-in-progress: false
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      OPERATION: ${{ inputs.operation }}
+      RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      REGISTRY_NAME: ${{ vars.AZURE_REGISTRY_NAME }}
+      IDENTITY_NAME: ${{ vars.AZURE_IDENTITY_NAME }}
+      MANAGED_ENVIRONMENT: ${{ vars.AZURE_MANAGED_ENVIRONMENT }}
+    steps:
+      - name: Confirm environment authorization and toolchain
+        env:
+          AUTHORIZED_ENVIRONMENT: ${{ vars.AZURE_ENVIRONMENT_AUTHORIZED }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          test "$AUTHORIZED_ENVIRONMENT" = "$TARGET_ENVIRONMENT"
+          test -n "$AZURE_CLIENT_ID" && test -n "$AZURE_TENANT_ID" && test -n "$AZURE_SUBSCRIPTION_ID"
+          test -n "$RESOURCE_GROUP" && test -n "$REGISTRY_NAME" && test -n "$IDENTITY_NAME" && test -n "$MANAGED_ENVIRONMENT"
+          command -v az bicep docker jq trivy curl python3
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Validate infrastructure locally
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install 'pip>=26.2,<27'
+          .venv/bin/python -m pip install -r backend/requirements.txt
+          .venv/bin/python -m scripts.validate_iac
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Authenticate via GitHub OIDC
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Preview or release the sample workload
+        env:
+          AUTHORIZED_ENVIRONMENT: ${{ vars.AZURE_ENVIRONMENT_AUTHORIZED }}
+          RELEASE_AUTHORIZATION: ${{ inputs.authorization }}
+        run: bash scripts/azure-release.sh

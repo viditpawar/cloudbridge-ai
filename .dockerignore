@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.tools
+.local
+**/__pycache__
+**/node_modules
+**/dist
+**/.env
+*.log
+frontend/test-results
+frontend/playwright-report

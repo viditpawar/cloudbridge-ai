@@ -1,0 +1,9 @@
+services:
+  cloudbridge:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+  policy-assistant:
+    build: ./sample-workload
+    ports:
+      - "127.0.0.1:8080:8080"
