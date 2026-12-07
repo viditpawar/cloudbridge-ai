@@ -28,14 +28,16 @@ def create_app(adapter: EvidenceAdapter | None = None) -> FastAPI:
     @api.get("/api/workspace")
     def overview():
         with workspace.lock:
-            return jsonable_encoder({
-                "scenarios": [asdict(scenario) for scenario in SCENARIOS],
-                "requests": [item.snapshot() for item in reversed(workspace.requests.values())],
-                "activity": workspace.activity,
-                "defaults": default_request(),
-                "policies": {name: asdict(policy) for name, policy in POLICIES.items()},
-                "responsibilities": RESPONSIBILITIES,
-            })
+            return jsonable_encoder(
+                {
+                    "scenarios": [asdict(scenario) for scenario in SCENARIOS],
+                    "requests": [item.snapshot() for item in reversed(workspace.requests.values())],
+                    "activity": workspace.activity,
+                    "defaults": default_request(),
+                    "policies": {name: asdict(policy) for name, policy in POLICIES.items()},
+                    "responsibilities": RESPONSIBILITIES,
+                }
+            )
 
     @api.post("/api/requests", status_code=201)
     def create(request: Request):
@@ -63,8 +65,11 @@ def create_app(adapter: EvidenceAdapter | None = None) -> FastAPI:
     @api.post("/api/requests/{request_id}/{action}")
     def act(request_id: str, action: str):
         handler = {
-            "validate": workspace.check, "remediate": workspace.remediate, "approve": workspace.approve,
-            "deploy": workspace.deploy, "rollback": workspace.rollback,
+            "validate": workspace.check,
+            "remediate": workspace.remediate,
+            "approve": workspace.approve,
+            "deploy": workspace.deploy,
+            "rollback": workspace.rollback,
         }.get(action)
         if handler is None:
             raise HTTPException(404, "Unknown deployment action")
@@ -90,7 +95,10 @@ def create_app(adapter: EvidenceAdapter | None = None) -> FastAPI:
     @api.get("/", include_in_schema=False)
     def frontend():
         if not (dist / "index.html").is_file():
-            return {"name": "CloudBridge AI", "frontend": "Run Vite, or build frontend/dist to serve it here."}
+            return {
+                "name": "CloudBridge AI",
+                "frontend": "Run Vite, or build frontend/dist to serve it here.",
+            }
         return FileResponse(dist / "index.html")
 
     @api.get("/assets/{asset}", include_in_schema=False)

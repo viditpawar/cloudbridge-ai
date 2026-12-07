@@ -4,8 +4,11 @@ from .validation import registry_pull
 
 
 def proposal_for(request: Request, evidence: ResourceEvidence) -> Proposal | None:
-    if (evidence.source != Source.simulated or registry_pull(request, evidence).status != "Failed"
-            or not REPOSITORY.fullmatch(request.repository)):
+    if (
+        evidence.source != Source.simulated
+        or registry_pull(request, evidence).status != "Failed"
+        or not REPOSITORY.fullmatch(request.repository)
+    ):
         return None
     role = PULL_ROLES[evidence.registry_mode]
     repository = request.repository if evidence.registry_mode == "RBAC + ABAC" else None
@@ -24,8 +27,12 @@ module pull './modules/registry-pull.bicep' = {{
   }}
 }}"""
     return Proposal(
-        role=role.name, principal=evidence.identity.principal_id, identity=request.identity,
-        registry=request.registry, scope=evidence.registry_id, repository=repository,
+        role=role.name,
+        principal=evidence.identity.principal_id,
+        identity=request.identity,
+        registry=request.registry,
+        scope=evidence.registry_id,
+        repository=repository,
         expected_outcome="ACR-002 should pass after the next readiness run. Other checks still apply.",
         bicep=bicep,
     )
@@ -34,6 +41,11 @@ module pull './modules/registry-pull.bicep' = {{
 def apply_proposal(evidence: ResourceEvidence, proposal: Proposal) -> None:
     if evidence.source != Source.simulated or evidence.assignments is None:
         raise ValueError("Remediation requires a complete simulated assignment snapshot")
-    evidence.assignments.append(RoleAssignment(
-        role=proposal.role, principal_id=proposal.principal, scope=proposal.scope, repository=proposal.repository,
-    ))
+    evidence.assignments.append(
+        RoleAssignment(
+            role=proposal.role,
+            principal_id=proposal.principal,
+            scope=proposal.scope,
+            repository=proposal.repository,
+        )
+    )

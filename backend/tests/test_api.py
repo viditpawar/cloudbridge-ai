@@ -77,6 +77,9 @@ def test_rollback_audit(client):
     assert act(client, request_id, "rollback").status_code == 409
     item = record(client, request_id)
     assert item["state"] == "Rolled back"
-    assert {revision["health"]: revision["traffic"] for revision in item["revisions"]} == {"Healthy": 100, "Unhealthy": 0}
+    assert {revision["health"]: revision["traffic"] for revision in item["revisions"]} == {
+        "Healthy": 100,
+        "Unhealthy": 0,
+    }
     event = client.get("/api/workspace").json()["activity"][0]
     assert event["action"] == "Simulated rollback completed" and event["simulated"]

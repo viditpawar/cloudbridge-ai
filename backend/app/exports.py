@@ -10,10 +10,13 @@ def deployment_parameters(request: Request) -> dict:
     ):
         raise ValueError("Correct the image reference before generating parameters")
     registry = request.registry.split(".")[0]
-    environment = request.environment
+    environment = request.environment.value
     tags = {
-        "environment": environment, "owner": request.owner, "team": request.team,
-        "classification": request.classification, "cost-center": request.cost_center,
+        "environment": environment,
+        "owner": request.owner,
+        "team": request.team,
+        "classification": request.classification,
+        "cost-center": request.cost_center,
     }
     values = {
         "appName": request.app_name,
@@ -33,5 +36,8 @@ def deployment_parameters(request: Request) -> dict:
         "stableRevision": "",
         "tags": tags,
     }
-    return {"$schema": SCHEMA, "contentVersion": "1.0.0.0",
-            "parameters": {key: {"value": value} for key, value in values.items()}}
+    return {
+        "$schema": SCHEMA,
+        "contentVersion": "1.0.0.0",
+        "parameters": {key: {"value": value} for key, value in values.items()},
+    }

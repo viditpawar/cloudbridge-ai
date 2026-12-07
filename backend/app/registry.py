@@ -38,7 +38,8 @@ def relevant_assignments(evidence: ResourceEvidence) -> list[RoleAssignment]:
     if not evidence.identity:
         return []
     return [
-        assignment for assignment in evidence.assignments or []
+        assignment
+        for assignment in evidence.assignments or []
         if same_id(assignment.principal_id, evidence.identity.principal_id)
         and same_id(assignment.scope, evidence.registry_id)
     ]

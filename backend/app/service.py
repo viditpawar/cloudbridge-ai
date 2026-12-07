@@ -32,9 +32,15 @@ class Deployment:
 
     def snapshot(self) -> dict:
         return {
-            "id": self.id, "request": self.request, "scenario": self.scenario.id if self.scenario else None,
-            "evidence": self.evidence, "report": self.report, "revisions": self.revisions,
-            "state": self.state, "timeline": self.timeline, "simulation": True,
+            "id": self.id,
+            "request": self.request,
+            "scenario": self.scenario.id if self.scenario else None,
+            "evidence": self.evidence,
+            "report": self.report,
+            "revisions": self.revisions,
+            "state": self.state,
+            "timeline": self.timeline,
+            "simulation": True,
             "proposal": proposal_for(self.request, self.evidence) if self.report else None,
         }
 
@@ -57,18 +63,39 @@ class Workspace:
                 record.state = "Deployment failed"
 
     def event(self, record: Deployment, action: str, detail: str, *, simulated: bool) -> None:
-        self.activity.insert(0, Activity(action=action, detail=detail, request_id=record.id,
-                                        time=datetime.now(UTC).isoformat(), simulated=simulated))
+        self.activity.insert(
+            0,
+            Activity(
+                action=action,
+                detail=detail,
+                request_id=record.id,
+                time=datetime.now(UTC).isoformat(),
+                simulated=simulated,
+            ),
+        )
 
-    def create(self, request: Request, scenario: Scenario | None = None, key: str | None = None) -> Deployment:
+    def create(
+        self, request: Request, scenario: Scenario | None = None, key: str | None = None
+    ) -> Deployment:
         record = Deployment(key or uuid4().hex, request, scenario, self.adapter.inspect(request, scenario))
         self.requests[record.id] = record
         if scenario and scenario.issue == "rollback":
             record.state = "Deployment failed"
             record.revisions = failed_revisions()
-            record.timeline.extend(["Prior revision serving traffic", "Candidate image published",
-                                    "Candidate deployed at 0% traffic", "Health verification failed"])
-            self.event(record, "Health verification failed", "The previous healthy revision is serving traffic.", simulated=True)
+            record.timeline.extend(
+                [
+                    "Prior revision serving traffic",
+                    "Candidate image published",
+                    "Candidate deployed at 10% traffic",
+                    "Health verification failed",
+                ]
+            )
+            self.event(
+                record,
+                "Health verification failed",
+                "The previous healthy revision is serving traffic.",
+                simulated=True,
+            )
         else:
             self.event(record, "Configuration submitted", request.display_name, simulated=False)
         return record
@@ -92,9 +119,18 @@ class Workspace:
     def check(self, record: Deployment) -> None:
         record.report = validate(record.request, record.evidence)
         if record.state not in {"Deployment failed", "Rolled back", "Deployed"}:
-            record.state = {"ready": "Ready for simulation", "review": "Awaiting approval", "blocked": "Blocked"}[record.report.outcome]
+            record.state = {
+                "ready": "Ready for simulation",
+                "review": "Awaiting approval",
+                "blocked": "Blocked",
+            }[record.report.outcome]
         record.timeline.append(f"Readiness validation: {record.report.outcome}")
-        self.event(record, "Readiness validation", f"{record.request.display_name} · {record.report.outcome}", simulated=False)
+        self.event(
+            record,
+            "Readiness validation",
+            f"{record.request.display_name} · {record.report.outcome}",
+            simulated=False,
+        )
 
     def remediate(self, record: Deployment) -> None:
         proposal = proposal_for(record.request, record.evidence) if record.report else None
@@ -104,7 +140,9 @@ class Workspace:
         record.report = None
         record.state = "Needs revalidation"
         record.timeline.append("Simulated registry role assigned")
-        self.event(record, "Simulated role assignment", f"{proposal.role} · {proposal.registry}", simulated=True)
+        self.event(
+            record, "Simulated role assignment", f"{proposal.role} · {proposal.registry}", simulated=True
+        )
 
     def approve(self, record: Deployment) -> None:
         if record.state != "Awaiting approval" or record.evidence.source != "simulated":
@@ -118,13 +156,24 @@ class Workspace:
         if record.state != "Ready for simulation" or not record.report or record.report.outcome != "ready":
             raise Conflict("A current, ready validation report is required")
         record.state = "Deployed"
-        record.revisions = [Revision(name=f"{record.request.app_name}--{record.id[:8]}", health="Healthy", traffic=100)]
-        record.timeline.extend(["Infrastructure review complete", "Image publication simulated",
-                                "Application deployment simulated", "Health verification passed", "Deployment completed"])
+        record.revisions = [
+            Revision(name=f"{record.request.app_name}--{record.id[:8]}", health="Healthy", traffic=100)
+        ]
+        record.timeline.extend(
+            [
+                "Infrastructure review complete",
+                "Image publication simulated",
+                "Application deployment simulated",
+                "Health verification passed",
+                "Deployment completed",
+            ]
+        )
         self.event(record, "Simulated deployment completed", record.revisions[0].name, simulated=True)
 
     def rollback(self, record: Deployment) -> None:
-        target = next((revision for revision in reversed(record.revisions) if revision.health == "Healthy"), None)
+        target = next(
+            (revision for revision in reversed(record.revisions) if revision.health == "Healthy"), None
+        )
         if record.state != "Deployment failed" or target is None:
             raise Conflict("Rollback requires a failed candidate and a previous healthy revision")
         for revision in record.revisions:
