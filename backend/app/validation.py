@@ -2,9 +2,22 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
+from .comparison import compare
+from .fixtures import OIDC_AUDIENCE, OIDC_ISSUER, federation_subject
 from .models import Finding, Report, Request, ResourceEvidence, Source, Status
 from .policy import OWNERSHIP_TAGS, POLICIES, SIZES
-from .registry import DIGEST, PULL_ROLES, REPOSITORY, TAG, image_reference, relevant_assignments, same_id
+from .registry import (
+    DIGEST,
+    PULL_ROLES,
+    REPOSITORY,
+    TAG,
+    classify_pull,
+    identity_name,
+    image_reference,
+    registry_matches,
+    relevant_assignments,
+    same_id,
+)
 
 
 @dataclass(frozen=True)
@@ -12,6 +25,8 @@ class Check:
     status: Status
     explanation: str
     evidence: dict[str, str]
+    diagnostic_code: str | None = None
+    remediation: str | None = None
 
 
 Evaluator = Callable[[Request, ResourceEvidence], Check]
@@ -38,7 +53,8 @@ class Rule:
             severity=self.severity,
             explanation=check.explanation,
             evidence=check.evidence,
-            remediation=self.remediation,
+            remediation=check.remediation or self.remediation,
+            diagnostic_code=check.diagnostic_code,
             privileged_approval=self.privileged,
             source=Source.configuration if self.config_only else resources.source,
             evidence_source="Deployment request and example environment policy"
@@ -58,7 +74,8 @@ def decide(condition: bool | None, success: str, failure: str, **evidence: str) 
 
 
 def identity_exists(request, evidence):
-    present = bool(evidence.identity) if evidence.identity_inventory_complete else None
+    found = identity_name(evidence) == request.identity
+    present = True if found else False if evidence.identity_inventory_complete else None
     return decide(
         present,
         "The requested user-assigned identity exists.",
@@ -72,7 +89,7 @@ def identity_attached(request, evidence):
     attached = evidence.attached_identities
     match = (
         any(same_id(item, evidence.identity.resource_id) for item in attached)
-        if attached is not None and evidence.identity
+        if attached is not None and identity_name(evidence) == request.identity
         else None
     )
     return decide(
@@ -87,7 +104,9 @@ def identity_attached(request, evidence):
 def registry_auth(request, evidence):
     match = (
         same_id(evidence.identity.resource_id, evidence.registry_identity)
-        if evidence.registry_configuration_known and evidence.identity
+        if evidence.registry_configuration_known
+        and identity_name(evidence) == request.identity
+        and registry_matches(request, evidence) is True
         else None
     )
     return decide(
@@ -100,48 +119,244 @@ def registry_auth(request, evidence):
     )
 
 
+PULL_DIAGNOSTICS = {
+    "pull_grant_configured": (
+        Status.passed,
+        "A compatible assignment grants repository pull in the snapshot.",
+        None,
+    ),
+    "pull_role_missing": (Status.failed, "The identity is missing a pull role at this registry.", None),
+    "role_mode_mismatch": (
+        Status.failed,
+        "The assigned role is incompatible with the observed registry permission mode.",
+        None,
+    ),
+    "repository_condition_mismatch": (
+        Status.failed,
+        "The existing grant does not cover this repository.",
+        "Review the existing condition. Prepare a Reader grant limited to the requested repository, or correct the intended condition.",
+    ),
+    "repository_condition_unknown": (
+        Status.unknown,
+        "An applicable role has a condition this snapshot cannot evaluate.",
+        "Review the existing ABAC condition for the requested repository before changing roles.",
+    ),
+    "inherited_grant_unresolved": (
+        Status.unknown,
+        "The snapshot contains an ancestor-scope role whose effective access is unresolved.",
+        "Review inherited role eligibility, conditions, and deny assignments before changing permissions.",
+    ),
+    "effective_role_unresolved": (
+        Status.unknown,
+        "The snapshot includes a role whose effective data-plane permissions are unresolved.",
+        "Inspect the role definition and effective repository access before changing permissions.",
+    ),
+    "permission_mode_unknown": (Status.unknown, "The registry permission mode is unavailable.", None),
+    "registry_target_unconfirmed": (
+        Status.unknown,
+        "The evidence does not identify the requested registry.",
+        None,
+    ),
+    "assignment_evidence_unknown": (
+        Status.unknown,
+        "Pull role evidence is incomplete for the requested identity.",
+        None,
+    ),
+}
+
+
 def registry_pull(request, evidence):
+    access = classify_pull(request, evidence)
+    status, explanation, remediation = PULL_DIAGNOSTICS[access.code]
     role = PULL_ROLES.get(evidence.registry_mode)
     assignments = relevant_assignments(evidence)
-    known = role and evidence.identity and evidence.registry_id and evidence.assignments is not None
-    result = None
-    if known:
-        matching = [item for item in assignments if item.role in (role.name, role.id)]
-        if any(
-            item.condition_supported
-            and (
-                item.repository is None
-                or evidence.registry_mode == "RBAC + ABAC"
-                and item.repository.casefold() == request.repository.casefold()
+    return Check(
+        status,
+        explanation,
+        {
+            "identity": request.identity,
+            "registry": request.registry,
+            "repository": request.repository,
+            "registry_mode": evidence.registry_mode or "Unknown",
+            "required_role": role.name if role else "Unknown",
+            "scope": evidence.registry_id or "Unavailable",
+            "observed_assignments": ", ".join(
+                f"{item.role} ({item.repository or 'registry scope'})" for item in assignments
             )
-            for item in matching
-        ):
-            result = True
-        elif not any(not item.condition_supported for item in matching):
-            result = False
-    return decide(
-        result,
-        "The managed identity has pull access for this image.",
-        "The managed identity is missing a compatible pull assignment for this repository. "
-        "Azure Container Apps would be unable to authenticate and pull this private image.",
-        identity=request.identity,
-        registry=request.registry,
-        repository=request.repository,
-        role=role.name if role else "Unknown",
-        scope=evidence.registry_id or "Unavailable",
-        assignments=", ".join(item.role for item in assignments) or "None recorded",
+            or ("None recorded" if evidence.assignments is not None else "Unknown"),
+        },
+        access.code,
+        remediation,
     )
 
 
-def registry_mode(request, evidence):
-    return decide(
-        evidence.arm_tokens if evidence.registry_mode else None,
-        "The registry mode is known and allows ARM audience tokens required for managed identity pulls.",
-        "The registry blocks ARM audience tokens required by Azure Container Apps.",
-        mode=evidence.registry_mode or "Unavailable",
-        arm_audience=str(evidence.arm_tokens),
-        expected_role=PULL_ROLES[evidence.registry_mode].name if evidence.registry_mode else "Unknown",
+def registry_authentication(request, evidence):
+    tokens = evidence.arm_tokens if registry_matches(request, evidence) else None
+    check = decide(
+        tokens,
+        "The registry accepts ARM audience tokens for managed identity image pulls.",
+        "The registry rejects the ARM audience tokens used by Container Apps for managed identity image pulls.",
+        arm_audience=str(tokens) if tokens is not None else "Unknown",
     )
+    return Check(
+        check.status, check.explanation, check.evidence, "arm_audience_disabled" if tokens is False else None
+    )
+
+
+def manifest_available(request, evidence):
+    if not REPOSITORY.fullmatch(request.repository) or not (
+        DIGEST.fullmatch(request.reference) or TAG.fullmatch(request.reference)
+    ):
+        return Check(Status.na, "Correct the image reference before checking availability.", {})
+    inventory = evidence.registry_diagnostics.manifests
+    refs = (
+        inventory.get(request.repository)
+        if inventory is not None and registry_matches(request, evidence)
+        else None
+    )
+    present = request.reference in refs if refs is not None else None
+    kind = "digest" if DIGEST.fullmatch(request.reference) else "tag"
+    check = decide(
+        present,
+        f"The captured inventory contains the requested {kind}.",
+        f"The requested {kind} is absent from this repository's captured manifest inventory.",
+        image=image_reference(request),
+        reference_kind=kind,
+    )
+    return Check(
+        check.status,
+        check.explanation,
+        check.evidence,
+        f"manifest_{kind}_missing" if present is False else None,
+    )
+
+
+def propagation(request, evidence):
+    access = classify_pull(request, evidence)
+    if not access.matches:
+        return Check(
+            Status.na, "A compatible pull assignment must be identified before checking propagation.", {}
+        )
+    observed = [item.propagated for item in access.matches]
+    state = True if True in observed else None if None in observed else False
+    check = decide(
+        state,
+        "At least one applicable grant is marked effective in the snapshot.",
+        "The applicable role assignment has not propagated in the simulated snapshot.",
+        applicable_grants=str(len(observed)),
+        propagation="Effective" if state else "Unknown" if state is None else "Pending",
+    )
+    return Check(
+        check.status,
+        check.explanation,
+        check.evidence,
+        "role_propagation_pending" if state is False else None,
+    )
+
+
+def firewall(request, evidence):
+    diagnostic = evidence.registry_diagnostics
+    path = diagnostic.path if registry_matches(request, evidence) else None
+    if path == "private":
+        return Check(
+            Status.na,
+            "The private endpoint route is evaluated separately from the public registry firewall.",
+            {},
+        )
+    allowed = diagnostic.firewall_allows_pull if path == "public" else None
+    check = decide(
+        allowed,
+        "The snapshot allows the Container Apps path through the registry firewall.",
+        "The registry firewall denies the observed public pull path.",
+        network_path=path or "Unknown",
+    )
+    return Check(
+        check.status, check.explanation, check.evidence, "firewall_denied" if allowed is False else None
+    )
+
+
+def private_endpoint(request, evidence):
+    diagnostic = evidence.registry_diagnostics
+    path = diagnostic.path if registry_matches(request, evidence) else None
+    if path == "public":
+        return Check(Status.na, "The captured registry pull path uses its public endpoint.", {})
+    connected = diagnostic.private_endpoint_connected if path == "private" else None
+    reachable = diagnostic.private_endpoint_reachable if path == "private" else None
+    endpoint_ok = (
+        False if False in (connected, reachable) else None if None in (connected, reachable) else True
+    )
+    check = decide(
+        endpoint_ok,
+        "The snapshot records both a connected endpoint and a reachable private workload path.",
+        "The registry private endpoint is disconnected or unreachable in the snapshot.",
+        network_path=path or "Unknown",
+        endpoint_connection=str(connected) if connected is not None else "Unknown",
+        workload_route=str(reachable) if reachable is not None else "Unknown",
+    )
+    return Check(
+        check.status,
+        check.explanation,
+        check.evidence,
+        "private_endpoint_unavailable" if endpoint_ok is False else None,
+    )
+
+
+def registry_dns(request, evidence):
+    diagnostic = evidence.registry_diagnostics
+    login = diagnostic.login_dns_resolves if registry_matches(request, evidence) else None
+    data = diagnostic.data_dns_resolves if registry_matches(request, evidence) else None
+    resolution = False if False in (login, data) else None if None in (login, data) else True
+    check = decide(
+        resolution,
+        "The snapshot records DNS resolution for the login and layer-download endpoints.",
+        "DNS resolution failed for the registry login or layer-download endpoint in the snapshot.",
+        login_endpoint=str(login) if login is not None else "Unknown",
+        layer_download_endpoint=str(data) if data is not None else "Unknown",
+    )
+    return Check(
+        check.status,
+        check.explanation,
+        check.evidence,
+        "registry_dns_failure" if resolution is False else None,
+    )
+
+
+def deployment_target(request, evidence):
+    rows = [
+        item
+        for item in compare(request, evidence)
+        if item["id"] in {"application", "environment", "region", "ingress", "registry"}
+    ]
+    drift = any(item["status"] == "Drift" for item in rows)
+    complete = all(item["status"] != "Unknown" for item in rows)
+    return decide(
+        False if drift else True if complete else None,
+        "The observed deployment target matches the request.",
+        "The observed deployment target differs from the request.",
+        **{item["label"]: item["desired"] + " → " + item["observed"] for item in rows},
+    )
+
+
+def federation(request, evidence):
+    observed = evidence.federation
+    expected = (OIDC_ISSUER, federation_subject(request.environment), OIDC_AUDIENCE)
+    values = (observed.issuer, observed.subject, observed.audience) if observed else (None, None, None)
+    compared = [
+        actual == wanted if actual is not None else None
+        for actual, wanted in zip(values, expected, strict=True)
+    ]
+    state = False if False in compared else None if None in compared else True
+    check = decide(
+        state,
+        "The simulated federation settings match the protected release environment.",
+        "The simulated OIDC issuer, environment subject, or audience differs from the release configuration.",
+        issuer=values[0] or "Unknown",
+        subject=values[1] or "Unknown",
+        audience=values[2] or "Unknown",
+    )
+    if check.status == Status.failed:
+        return Check(Status.warning, check.explanation, check.evidence, "oidc_configuration_mismatch")
+    return check
 
 
 def oci_image(request, _):
@@ -322,11 +537,65 @@ RULES = (
     ),
     Rule(
         "ACR-003",
-        "Registry permission mode and tokens",
+        "Managed identity token acceptance",
         "Registry",
-        "Confirm the registry permission mode and enable ARM audience tokens through Cloud Engineering.",
-        registry_mode,
+        "Confirm the ARM token audience policy through Cloud Engineering.",
+        registry_authentication,
         True,
+    ),
+    Rule(
+        "ACR-004",
+        "Registry image availability",
+        "Registry",
+        "Publish or select the exact tag or digest in the authorized repository.",
+        manifest_available,
+    ),
+    Rule(
+        "ACR-005",
+        "Pull role propagation",
+        "Registry",
+        "Allow the existing grant to propagate and recheck effective access before granting another role.",
+        propagation,
+    ),
+    Rule(
+        "ACR-006",
+        "Registry firewall",
+        "Networking",
+        "Review the approved workload egress or a private endpoint. Preserve the registry network boundary.",
+        firewall,
+        True,
+    ),
+    Rule(
+        "ACR-007",
+        "Registry private endpoint",
+        "Networking",
+        "Confirm endpoint approval and workload subnet routing to the private endpoint.",
+        private_endpoint,
+        True,
+    ),
+    Rule(
+        "ACR-008",
+        "Registry endpoint DNS",
+        "Networking",
+        "Check login and regional data endpoint DNS from the workload network, including Private DNS zone links.",
+        registry_dns,
+        True,
+    ),
+    Rule(
+        "DRIFT-001",
+        "Deployment target drift",
+        "Governance",
+        "Reconcile the approved target or replace the snapshot with evidence for the intended workload.",
+        deployment_target,
+    ),
+    Rule(
+        "OIDC-001",
+        "GitHub environment federation",
+        "Identity",
+        "Review the protected environment's issuer, exact environment-bound subject and audience before cloud use.",
+        federation,
+        True,
+        severity="advisory",
     ),
     Rule(
         "IMAGE-001",

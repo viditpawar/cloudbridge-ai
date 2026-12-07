@@ -1,4 +1,4 @@
-from .models import Proposal, Request, ResourceEvidence, RoleAssignment, Source
+from .models import Proposal, Request, ResourceEvidence, RoleAssignment, Source, Status
 from .registry import PULL_ROLES, REPOSITORY
 from .validation import registry_pull
 
@@ -6,7 +6,7 @@ from .validation import registry_pull
 def proposal_for(request: Request, evidence: ResourceEvidence) -> Proposal | None:
     if (
         evidence.source != Source.simulated
-        or registry_pull(request, evidence).status != "Failed"
+        or registry_pull(request, evidence).status != Status.failed
         or not REPOSITORY.fullmatch(request.repository)
     ):
         return None
@@ -47,5 +47,6 @@ def apply_proposal(evidence: ResourceEvidence, proposal: Proposal) -> None:
             principal_id=proposal.principal,
             scope=proposal.scope,
             repository=proposal.repository,
+            propagated=True,
         )
     )

@@ -73,28 +73,59 @@ class RoleAssignment(Model):
     role: str
     repository: str | None = None
     condition_supported: bool = True
+    propagated: bool | None = None
+
+
+class ObservedTarget(Model):
+    app_name: Slug | None = None
+    environment: Environment | None = None
+    region: Literal["eastus2", "centralus", "westus3"] | None = None
+    ingress: Literal["internal", "external", "disabled"] | None = None
+    repository: str | None = None
+    reference: str | None = None
+
+
+class RegistryDiagnostics(Model):
+    manifests: dict[str, list[str]] | None = None
+    path: Literal["public", "private"] | None = None
+    firewall_allows_pull: bool | None = None
+    private_endpoint_connected: bool | None = None
+    private_endpoint_reachable: bool | None = None
+    login_dns_resolves: bool | None = None
+    data_dns_resolves: bool | None = None
+
+
+class FederationEvidence(Model):
+    issuer: str | None = None
+    subject: str | None = None
+    audience: str | None = None
 
 
 class ResourceEvidence(Model):
     source: Source
     description: str
     registry_id: str | None = None
+    registry_login: RegistryName | None = None
     registry_mode: RegistryMode | None = None
     arm_tokens: bool | None = None
     identity: Identity | None = None
-    identity_inventory_complete: bool = True
+    identity_inventory_complete: bool = False
     attached_identities: list[str] | None = None
     registry_identity: str | None = None
-    registry_configuration_known: bool = True
+    registry_configuration_known: bool = False
     assignments: list[RoleAssignment] | None = None
+    assignments_complete: bool = False
     tags: dict[str, str] | None = None
     probes: list[str] | None = None
     workspace: str | None = None
-    monitoring_known: bool = True
+    monitoring_known: bool = False
     inline_secret_fields: list[str] | None = None
     approved: bool | None = None
     private_network: bool | None = None
     private_dns: bool | None = None
+    target: ObservedTarget | None = None
+    registry_diagnostics: RegistryDiagnostics = Field(default_factory=RegistryDiagnostics)
+    federation: FederationEvidence | None = None
 
 
 class Finding(Model):
@@ -109,6 +140,7 @@ class Finding(Model):
     privileged_approval: bool
     source: Source
     evidence_source: str
+    diagnostic_code: str | None = None
 
 
 class Report(Model):

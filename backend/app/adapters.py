@@ -1,15 +1,8 @@
 from dataclasses import dataclass
 from typing import Protocol
 
-from .models import Environment, Identity, Request, ResourceEvidence, Revision, RoleAssignment, Source
-from .policy import OWNERSHIP_TAGS
-from .registry import PULL_ROLES
-
-SUBSCRIPTION = "00000000-0000-4000-8000-000000000001"
-
-
-def resource_prefix(request: Request) -> str:
-    return f"/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-cb-{request.environment}/providers"
+from .fixtures import fixture_snapshot
+from .models import Environment, Request, ResourceEvidence, Revision
 
 
 def default_request(environment: Environment = Environment.development, **updates) -> Request:
@@ -74,6 +67,57 @@ SCENARIOS = (
         "identity",
     ),
     Scenario("ownership", "Missing ownership tags", "The resource has no business owner tag.", "ownership"),
+    Scenario(
+        "drift",
+        "Configuration drift",
+        "The snapshot has a different region, no owner tag, and incomplete DNS evidence.",
+        "drift",
+    ),
+    Scenario(
+        "acr-conditions",
+        "ABAC condition excludes repository",
+        "The existing reader covers a different repository.",
+        "condition",
+    ),
+    Scenario(
+        "acr-authentication",
+        "ARM audience tokens disabled",
+        "The registry configuration blocks the managed identity token audience.",
+        "auth",
+    ),
+    Scenario(
+        "acr-manifest",
+        "Image manifest missing",
+        "The captured image inventory does not contain the requested digest.",
+        "manifest",
+        Environment.staging,
+    ),
+    Scenario(
+        "acr-propagation",
+        "ACR role propagation pending",
+        "The assignment is present, but its grant has not propagated in the simulation.",
+        "propagation",
+    ),
+    Scenario(
+        "acr-firewall",
+        "Registry firewall denies pull",
+        "The public registry path denies traffic from the Container Apps workload.",
+        "firewall",
+    ),
+    Scenario(
+        "acr-private-endpoint",
+        "Private endpoint disconnected",
+        "The registry is configured for Private Link, but the endpoint is disconnected.",
+        "private-endpoint",
+        Environment.staging,
+    ),
+    Scenario(
+        "acr-dns",
+        "Private data endpoint DNS fails",
+        "The registry login address resolves, but layer download DNS fails.",
+        "dns",
+        Environment.staging,
+    ),
     Scenario("cost-center", "Missing cost-center tag", "The cost allocation tag was omitted.", "cost"),
     Scenario(
         "ingress",
@@ -120,54 +164,9 @@ class EvidenceAdapter(Protocol):
 
 class SimulatedAzureAdapter:
     def inspect(self, request: Request, scenario: Scenario | None) -> ResourceEvidence:
-        issue = scenario.issue if scenario else "custom"
-        prefix = resource_prefix(request)
-        known_identity = request.identity == default_request(request.environment).identity
-        identity_id = f"{prefix}/Microsoft.ManagedIdentity/userAssignedIdentities/{request.identity}"
-        principal = f"00000000-0000-4000-8000-00000000000{list(Environment).index(request.environment) + 2}"
-        known_registry = request.registry == default_request(request.environment).registry
-        registry_id = f"{prefix}/Microsoft.ContainerRegistry/registries/{request.registry.split('.')[0]}"
-        mode = "RBAC + ABAC" if issue == "abac" else "RBAC"
-        assigned_role = "AcrPull" if issue == "abac" else PULL_ROLES[mode].name
-        assignments = [RoleAssignment(principal_id=principal, scope=registry_id, role=assigned_role)]
-        if issue in ("pull", "custom") or not known_identity:
-            assignments = []
-        tags = dict(
-            zip(
-                OWNERSHIP_TAGS,
-                (request.environment, request.owner, request.team, request.classification),
-                strict=True,
-            )
-        )
-        if issue != "ownership":
-            tags["owner"] = request.owner
-        else:
-            tags.pop("owner")
-        if issue != "cost" and request.cost_center:
-            tags["cost-center"] = request.cost_center
-        other_identity = f"{prefix}/Microsoft.ManagedIdentity/userAssignedIdentities/id-shared-tools"
-        return ResourceEvidence(
-            source=Source.simulated,
-            description="Local Azure resource snapshot",
-            registry_id=registry_id if known_registry else None,
-            registry_mode=mode if known_registry else None,
-            arm_tokens=True if known_registry else None,
-            identity=Identity(resource_id=identity_id, principal_id=principal) if known_identity else None,
-            attached_identities=[other_identity]
-            if issue == "identity"
-            else [identity_id]
-            if known_identity
-            else [],
-            registry_identity=identity_id if known_identity and known_registry else None,
-            assignments=assignments if known_registry and issue != "unknown" else None,
-            tags=tags,
-            probes=["Liveness"] if issue == "probes" else ["Startup", "Readiness", "Liveness"],
-            workspace=None if issue == "monitoring" else f"law-cb-{request.environment}",
-            inline_secret_fields=[],
-            approved=False,
-            private_network=True,
-            private_dns=True,
-        )
+        if scenario:
+            return fixture_snapshot(scenario.environment, scenario.issue)
+        return fixture_snapshot(request.environment, "custom")
 
 
 def scenario_request(scenario: Scenario) -> Request:

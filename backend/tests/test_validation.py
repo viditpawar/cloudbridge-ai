@@ -16,8 +16,9 @@ from backend.app.validation import RULES, validate
 
 @pytest.fixture
 def healthy():
-    request = default_request()
-    evidence = SimulatedAzureAdapter().inspect(request, SCENARIO_BY_ID["healthy"])
+    scenario = SCENARIO_BY_ID["healthy"]
+    request = scenario_request(scenario)
+    evidence = SimulatedAzureAdapter().inspect(request, scenario)
     return request, evidence
 
 
@@ -30,8 +31,8 @@ def test_valid_request_and_report(healthy):
     assert Request.model_validate(request.model_dump()) == request
     report = validate(request, evidence)
     assert report.outcome == "ready"
-    assert len(report.findings) == len(RULES) == 15
-    assert len({item.id for item in report.findings}) == 15
+    assert len(report.findings) == len(RULES) == 22
+    assert len({item.id for item in report.findings}) == 22
     assert get(report, "IMAGE-001").source == "configuration-derived"
     assert get(report, "ACR-002").source == "simulated"
 
@@ -150,7 +151,7 @@ def test_configuration_checks(healthy, field, value, rule, status):
         ("RBAC", REPOSITORY_READER, None, True, Status.failed),
         ("RBAC + ABAC", ACR_PULL, None, True, Status.failed),
         ("RBAC + ABAC", REPOSITORY_READER, None, True, Status.passed),
-        ("RBAC + ABAC", REPOSITORY_READER, "healthcare/policy-assistant", True, Status.passed),
+        ("RBAC + ABAC", REPOSITORY_READER, "platform/document-indexer", True, Status.passed),
         ("RBAC + ABAC", REPOSITORY_READER, "another/repo", True, Status.failed),
         ("RBAC + ABAC", REPOSITORY_READER, None, False, Status.unknown),
     ],

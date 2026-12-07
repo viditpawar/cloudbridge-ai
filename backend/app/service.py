@@ -10,8 +10,10 @@ from .adapters import (
     failed_revisions,
     scenario_request,
 )
+from .comparison import compare
 from .models import Activity, Report, Request, ResourceEvidence, Revision
 from .remediation import apply_proposal, proposal_for
+from .topology import topology
 from .validation import validate
 
 
@@ -28,6 +30,8 @@ class Deployment:
     report: Report | None = None
     revisions: list[Revision] = field(default_factory=list)
     state: str = "Submitted"
+    guided: bool = False
+    approved: bool = False
     timeline: list[str] = field(default_factory=lambda: ["Configuration submitted"])
 
     def snapshot(self) -> dict:
@@ -42,6 +46,9 @@ class Deployment:
             "timeline": self.timeline,
             "simulation": True,
             "proposal": proposal_for(self.request, self.evidence) if self.report else None,
+            "comparison": compare(self.request, self.evidence),
+            "topology": topology(self.report),
+            "guided": self.guided,
         }
 
 
@@ -104,20 +111,45 @@ class Workspace:
         scenario = SCENARIO_BY_ID[scenario_id]
         return self.create(scenario_request(scenario), scenario, key)
 
+    def start_demo(self, previous: Deployment | None = None) -> Deployment:
+        if previous and not previous.guided:
+            raise Conflict("Only a guided demonstration can be reset")
+        record = self.load("acr-pull")
+        record.guided = True
+        if previous:
+            self.event(
+                record,
+                "Guided demo reset",
+                "A fresh snapshot replaced the active demonstration.",
+                simulated=True,
+            )
+        return record
+
     def edit(self, record: Deployment, request: Request) -> None:
         if record.request == request:
             return
         if record.state in {"Deployment failed", "Rolled back", "Deployed"}:
             raise Conflict("Create a new request for a different deployment revision")
         record.request = request
-        record.evidence = self.adapter.inspect(request, record.scenario)
+        record.approved = False
         record.report = None
         record.state = "Submitted"
         record.timeline.append("Configuration updated")
         self.event(record, "Configuration updated", request.display_name, simulated=False)
 
+    def replace_evidence(self, record: Deployment, evidence: ResourceEvidence) -> None:
+        if record.state in {"Deployment failed", "Rolled back", "Deployed"}:
+            raise Conflict("Create a new request to inspect another snapshot after deployment")
+        record.evidence = evidence.model_copy(update={"description": "Imported synthetic Azure snapshot"})
+        record.approved = False
+        record.report = None
+        record.state = "Submitted"
+        record.timeline.append("Synthetic snapshot imported")
+        self.event(record, "Synthetic snapshot imported", record.request.display_name, simulated=True)
+
     def check(self, record: Deployment) -> None:
-        record.report = validate(record.request, record.evidence)
+        observed = record.evidence.model_copy(update={"approved": record.approved})
+        record.report = validate(record.request, observed)
         if record.state not in {"Deployment failed", "Rolled back", "Deployed"}:
             record.state = {
                 "ready": "Ready for simulation",
@@ -147,7 +179,7 @@ class Workspace:
     def approve(self, record: Deployment) -> None:
         if record.state != "Awaiting approval" or record.evidence.source != "simulated":
             raise Conflict("Production simulation requires a completed infrastructure review")
-        record.evidence.approved = True
+        record.approved = True
         record.timeline.append("Simulated Cloud Engineering approval")
         self.event(record, "Simulated production approval", record.request.display_name, simulated=True)
         self.check(record)
