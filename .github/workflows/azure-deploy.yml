@@ -52,9 +52,9 @@ jobs:
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
         run: |
           test "$AUTHORIZED_ENVIRONMENT" = "$TARGET_ENVIRONMENT"
-          test -n "$AZURE_CLIENT_ID" && test -n "$AZURE_TENANT_ID" && test -n "$AZURE_SUBSCRIPTION_ID"
-          test -n "$RESOURCE_GROUP" && test -n "$REGISTRY_NAME" && test -n "$IDENTITY_NAME" && test -n "$MANAGED_ENVIRONMENT"
-          command -v az bicep docker jq trivy curl python3
+          [[ -n "$AZURE_CLIENT_ID" && -n "$AZURE_TENANT_ID" && -n "$AZURE_SUBSCRIPTION_ID" ]]
+          [[ -n "$RESOURCE_GROUP" && -n "$REGISTRY_NAME" && -n "$IDENTITY_NAME" && -n "$MANAGED_ENVIRONMENT" ]]
+          command -v az bicep docker jq trivy python3
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Validate infrastructure locally
         run: |

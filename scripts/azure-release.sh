@@ -51,14 +51,30 @@ if [[ "$OPERATION" == 'what-if' ]]; then
   exit 0
 fi
 
+jq -e '.parameters.minReplicas.value >= 1 and .parameters.ingress.value != "disabled"' "$base" >/dev/null || {
+  echo 'A release requires at least one candidate replica and an enabled app ingress for traffic promotion.' >&2
+  exit 1
+}
+if [[ -n "$stable" ]]; then
+  expected_ingress=$(jq -r '.parameters.ingress.value == "external"' "$base")
+  jq -e --argjson external "$expected_ingress" '
+    .properties.configuration |
+    .activeRevisionsMode == "Multiple" and .ingress.external == $external
+  ' <<< "$current" >/dev/null || {
+    echo 'Review shared ingress and revision-mode changes separately before releasing a candidate.' >&2
+    exit 1
+  }
+fi
+
 # ACR data-plane role for this OIDC principal must be provisioned separately.
 # Exchange the Azure session for a short-lived registry token with a temporary Docker config.
 az acr login --name "$REGISTRY_NAME"
-image="$server/$repo:git-$GITHUB_SHA"
+tag="git-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+image="$server/$repo:$tag"
 docker build --pull -t "$image" ./sample-workload
 trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "$image"
 docker push "$image"
-digest=$(az acr manifest show-metadata --registry "$REGISTRY_NAME" --name "$repo:git-$GITHUB_SHA" --query digest -o tsv)
+digest=$(az acr manifest show-metadata --registry "$REGISTRY_NAME" --name "$repo:$tag" --query digest -o tsv)
 [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
 write_parameters "$digest"
 az deployment group what-if --resource-group "$RESOURCE_GROUP" --template-file "$template" --parameters "@$parameters"
@@ -67,7 +83,11 @@ roll_back_on_error() {
   local status=$?
   trap - ERR
   if [[ -n "$stable" ]]; then
-    az containerapp ingress traffic set -g "$RESOURCE_GROUP" -n "$app" --revision-weight "$stable=100" || true
+    if ! az containerapp ingress traffic set -g "$RESOURCE_GROUP" -n "$app" --revision-weight "$stable=100"; then
+      echo "Traffic rollback failed. An operator must inspect the app and restore $stable." >&2
+    fi
+  else
+    echo 'There is no previous revision to restore for this first release.' >&2
   fi
   exit "$status"
 }
@@ -76,18 +96,27 @@ az deployment group create --name "cloudbridge-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMP
   --resource-group "$RESOURCE_GROUP" --template-file "$template" --parameters "@$parameters"
 
 candidate="$app--$suffix"
-healthy=''
-for attempt in {1..20}; do
-  if revision=$(az containerapp revision show -g "$RESOURCE_GROUP" -n "$app" --revision "$candidate" -o json) &&
-     [[ "$(jq -r '.properties.healthState' <<< "$revision")" == 'Healthy' ]]; then
-    host=$(jq -r '.properties.fqdn // empty' <<< "$revision")
-    if [[ -n "$host" ]] && curl --fail --silent --show-error --max-time 8 "https://$host/readyz"; then
-      healthy=true
-      break
+candidate_image="$server/$repo@$digest"
+
+# Container Apps executes the readiness probe from the workload runtime. The CI runner never curls
+# an application-internal hostname, which is reachable only from the same Container Apps environment.
+wait_for_candidate() {
+  local traffic="$1"
+  local revision
+  local attempt
+  for ((attempt = 0; attempt < 20; attempt++)); do
+    if revision=$(az containerapp revision show -g "$RESOURCE_GROUP" -n "$app" --revision "$candidate" -o json) &&
+       python3 -m scripts.revision_health "$candidate" "$candidate_image" "$traffic" <<< "$revision"; then
+      return 0
     fi
-  fi
-  sleep 12
-done
-test "$healthy" = true
+    sleep 12
+  done
+  echo "Candidate $candidate did not reach the expected Azure probe, image, and traffic state ($traffic%)." >&2
+  return 1
+}
+expected_traffic=100
+if [[ -n "$stable" ]]; then expected_traffic=0; fi
+wait_for_candidate "$expected_traffic"
 az containerapp ingress traffic set -g "$RESOURCE_GROUP" -n "$app" --revision-weight "$candidate=100"
+wait_for_candidate 100
 trap - ERR
