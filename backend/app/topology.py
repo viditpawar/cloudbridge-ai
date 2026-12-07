@@ -17,7 +17,7 @@ LINKS = (
         "access",
         "aca",
         "acr",
-        "Registry access and image",
+        "Token, network and manifest",
         ("ACR-003", "ACR-004", "ACR-005", "ACR-006", "ACR-007", "ACR-008"),
     ),
 )

@@ -15,6 +15,7 @@ export interface Finding {
   id: string; name: string; category: string; status: FindingStatus; severity: string;
   evidence: Record<string, string>; explanation: string; remediation: string;
   privileged_approval: boolean; source: string; evidence_source: string;
+  diagnostic_code: string | null;
 }
 
 export interface Report {
@@ -27,10 +28,30 @@ export interface Proposal {
   repository: string | null; privileged_approval: boolean; expected_outcome: string; bicep: string;
 }
 
+interface TopologyNode {
+  id: 'github' | 'oidc' | 'aca' | 'identity' | 'acr';
+  label: string;
+  detail: string;
+  status: FindingStatus;
+  rule_ids: string[];
+}
+
+interface TopologyLink {
+  id: string;
+  from: TopologyNode['id'];
+  to: TopologyNode['id'];
+  label: string;
+  status: FindingStatus;
+  rule_ids: string[];
+}
+
 export interface RecordItem {
   id: string; scenario: string | null; request: DeploymentRequest; report: Report | null;
   state: string; timeline: string[]; proposal: Proposal | null;
-  evidence: { description: string; registry_mode: string | null; workspace: string | null; registry_id: string | null; identity: { resource_id: string; principal_id: string } | null };
+  evidence: { description: string; registry_mode: string | null; registry_login: string | null; workspace: string | null; registry_id: string | null; identity: { resource_id: string; principal_id: string } | null };
+  topology: { nodes: TopologyNode[]; links: TopologyLink[] };
+  comparison: { id: string; label: string; desired: string; observed: string; status: 'Matches' | 'Drift' | 'Unknown' }[];
+  guided: boolean;
   revisions: { name: string; health: string; traffic: number }[];
 }
 

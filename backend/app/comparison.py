@@ -5,6 +5,7 @@ from .registry import identity_name
 def compare(request: Request, evidence: ResourceEvidence) -> list[dict[str, str]]:
     target = evidence.target
     tags = evidence.tags
+    diagnostics = evidence.registry_diagnostics
     fields = (
         ("application", "Container App", request.app_name, target.app_name if target else None),
         ("environment", "Environment", request.environment, target.environment if target else None),
@@ -28,6 +29,8 @@ def compare(request: Request, evidence: ResourceEvidence) -> list[dict[str, str]
             request.classification,
             tags.get("classification", "") if tags is not None else None,
         ),
+        ("login_dns", "Registry login DNS", "Resolves", dns_observation(diagnostics.login_dns_resolves)),
+        ("data_dns", "Registry data DNS", "Resolves", dns_observation(diagnostics.data_dns_resolves)),
     )
     return [
         {
@@ -39,3 +42,9 @@ def compare(request: Request, evidence: ResourceEvidence) -> list[dict[str, str]
         }
         for key, label, desired, observed in fields
     ]
+
+
+def dns_observation(resolves: bool | None) -> str | None:
+    if resolves is None:
+        return None
+    return "Resolves" if resolves else "Unresolved"

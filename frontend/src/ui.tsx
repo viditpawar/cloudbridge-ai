@@ -1,11 +1,11 @@
-import { Activity, ArrowRight, Box, Check, CircleAlert, Clock3, FlaskConical, Inbox, Layers3, Plus, Server, ShieldCheck } from 'lucide-react';
+import { Activity, ArrowRight, Box, Check, CircleAlert, Clock3, Compass, FlaskConical, Inbox, Layers3, Plus, ShieldCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { capitalize, environments } from './types';
 import type { Environment, EventItem, RecordItem, Workspace } from './types';
 
 export function Status({ value }: { value: string }) {
-  const tone = ['Passed', 'Ready for simulation', 'Healthy', 'Deployed', 'Rolled back', 'ready'].includes(value) ? 'green'
-    : ['Blocked', 'Failed', 'Unhealthy', 'Deployment failed', 'blocked'].includes(value) ? 'red'
+  const tone = ['Passed', 'Matches', 'Ready for simulation', 'Healthy', 'Deployed', 'Rolled back', 'ready'].includes(value) ? 'green'
+    : ['Blocked', 'Failed', 'Drift', 'Unhealthy', 'Deployment failed', 'blocked'].includes(value) ? 'red'
       : ['Awaiting approval', 'Unknown', 'Warning', 'Needs revalidation', 'review'].includes(value) ? 'gold' : 'neutral';
   return <span className={'badge ' + tone}><span />{capitalize(value)}</span>;
 }
@@ -37,8 +37,9 @@ export function RequestTable({ records, open }: { records: RecordItem[]; open: (
       <td><button className="icon-button" aria-label={'Open ' + record.request.display_name + ' · ' + record.state} onClick={() => open(record.id)}><ArrowRight size={17} /></button></td></tr>)}</tbody></table></div>;
 }
 
-export function Overview({ data, open, scenario, browse, create, environment }: {
+export function Overview({ data, open, scenario, startDemo, busy, browse, create, environment }: {
   data: Workspace; open: (id: string) => void; scenario: () => void; browse: (page: 'Deployment Requests' | 'Activity') => void;
+  startDemo: () => void; busy: boolean;
   create: () => void; environment: (name: Environment) => void;
 }) {
   const findings = data.requests.flatMap(record => record.report?.findings ?? []);
@@ -61,10 +62,9 @@ export function Overview({ data, open, scenario, browse, create, environment }: 
         <p>Inspect a private registry authorization failure, review a scoped Bicep change, and revalidate the simulated deployment.</p>
         <button className="hero-button" onClick={scenario}>Explore scenarios <ArrowRight size={17} /></button>
       </div>
-      <div className="hero-flow" aria-hidden="true">
-        <div className="flow-node"><Box size={22} /><span>Container App</span></div><div className="flow-line" />
-        <div className="flow-node identity-node"><ShieldCheck size={22} /><span>Managed identity</span></div><div className="flow-line blocked-line"><CircleAlert size={15} /></div>
-        <div className="flow-node registry-node"><Server size={22} /><span>Private ACR</span></div>
+      <div className="hero-demo"><span className="guide-icon"><Compass size={24} /></span>
+        <div><button className="primary" onClick={startDemo} disabled={busy}>Guided Demo <ArrowRight size={16} /></button>
+          <small>About 3 minutes</small></div>
       </div>
     </section>
     <div className="metrics">{metrics.map(({ label, value, detail, icon: Icon, tone }) => <div className="metric panel" key={label}>

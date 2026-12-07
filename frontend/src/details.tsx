@@ -1,6 +1,8 @@
-import { ArrowLeft, ArrowRight, Braces, Check, ChevronDown, CircleAlert, Download, FlaskConical, Play, RotateCcw, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Braces, Check, ChevronDown, CircleAlert, Download, FlaskConical, Play, RotateCcw, ShieldCheck, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { GuidedDemo } from './guided';
+import { Topology } from './topology';
 import { capitalize, environments } from './types';
 import type { DeploymentRequest, Finding, RecordItem, Scenario, Workspace } from './types';
 import { Empty, Heading, Status } from './ui';
@@ -94,19 +96,27 @@ function FindingRow({ finding, review }: { finding: Finding; review?: () => void
   </details>;
 }
 
-export function Readiness({ record, action, busy, next }: {
-  record: RecordItem; action: (name: string) => void; busy: boolean; next: () => void;
+export function Readiness({ record, action, busy, next, resetDemo }: {
+  record: RecordItem; action: (name: string) => void; busy: boolean; next: () => void; resetDemo: () => void;
 }) {
   const [showProposal, setShowProposal] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const topology = useRef<HTMLDivElement>(null);
   const report = record.report;
   const heading = report?.outcome === 'ready' ? 'Configuration ready'
     : report?.outcome === 'blocked' ? 'Deployment blocked'
       : report?.outcome === 'review' ? 'Cloud Engineering review required'
         : record.state === 'Needs revalidation' ? 'Simulated change applied' : 'Ready to validate';
   const proposal = record.proposal;
+  const reviewProposal = proposal ? () => setShowProposal(true) : undefined;
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => { if (showProposal) dialog.current?.showModal(); }, [showProposal]);
   return <>
+    {record.guided && <GuidedDemo record={record} selected={selected === 'pull'} reset={resetDemo} busy={busy}
+      inspect={() => {
+        setSelected('pull');
+        topology.current?.scrollIntoView({ block: 'nearest' });
+      }} review={reviewProposal} />}
     <section className={'panel validation-banner ' + (report?.outcome || 'pending')}>
       <div className="validation-icon">{report?.outcome === 'ready' ? <ShieldCheck size={24} /> : <CircleAlert size={24} />}</div>
       <div><h2>{heading}</h2>
@@ -116,10 +126,13 @@ export function Readiness({ record, action, busy, next }: {
       <div className="heading-actions"><button className="primary" disabled={busy} onClick={() => action('validate')}><Play size={16} />{report ? 'Run again' : 'Run readiness checks'}</button>
         {report && report.outcome !== 'blocked' && <button className="secondary" onClick={next}>View deployment <ArrowRight size={16} /></button>}</div>
     </section>
+    <div className="readiness-topology" ref={topology}>
+      <Topology record={record} selected={selected} select={setSelected} review={reviewProposal} />
+    </div>
     {report ? <section className="panel finding-panel"><div className="panel-title"><div><h2>Validation results</h2>
       <p>Configuration readiness uses local resource evidence. Runtime health is checked separately.</p></div></div>
       {report.findings.map(finding => <FindingRow key={finding.id + finding.status} finding={finding}
-        review={finding.id === 'ACR-002' && proposal ? () => setShowProposal(true) : undefined} />)}
+        review={finding.id === 'ACR-002' ? reviewProposal : undefined} />)}
     </section> : <section className="panel"><Empty>{record.state === 'Needs revalidation' ? 'Run readiness checks again to verify the simulated change.' : 'Run readiness checks to evaluate this deployment request.'}</Empty></section>}
     {showProposal && proposal && <dialog ref={dialog} onCancel={() => setShowProposal(false)} aria-labelledby="proposal-title">
       <div className="dialog-head"><div><span className="badge gold"><span /> Privileged change</span><h2 id="proposal-title">Registry pull remediation</h2>
@@ -134,9 +147,22 @@ export function Readiness({ record, action, busy, next }: {
   </>;
 }
 
-export function Infrastructure({ record }: { record: RecordItem }) {
+function downloadJson(body: string, filename: string) {
+  const url = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function Infrastructure({ record, refresh }: { record: RecordItem; refresh: () => Promise<void> }) {
   const [parameters, setParameters] = useState('');
   const [message, setMessage] = useState('');
+  const [snapshotStatus, setSnapshotStatus] = useState<{ message: string; error: boolean }>();
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const locked = ['Deployment failed', 'Deployed', 'Rolled back'].includes(record.state);
   async function generate() {
     try {
       setParameters(JSON.stringify(await api('/requests/' + record.id + '/parameters'), null, 2));
@@ -145,24 +171,52 @@ export function Infrastructure({ record }: { record: RecordItem }) {
       setMessage((error as Error).message);
     }
   }
-  function download() {
-    const url = URL.createObjectURL(new Blob([parameters], { type: 'application/json' }));
-    const element = document.createElement('a');
-    element.href = url;
-    element.download = record.request.app_name + '.parameters.json';
-    element.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  async function snapshot(file?: File) {
+    setSnapshotStatus(undefined);
+    setSnapshotBusy(true);
+    const path = '/requests/' + record.id + '/snapshot';
+    try {
+      if (file) {
+        if (file.size > 128 * 1024) throw new Error('Snapshot files must be at most 128 KiB.');
+        await api(path, { method: 'PUT', body: await file.text() });
+        await refresh();
+        setSnapshotStatus({ message: 'Synthetic snapshot imported. Run readiness checks to evaluate the new evidence.', error: false });
+      } else {
+        downloadJson(JSON.stringify(await api(path), null, 2), record.request.app_name + '.snapshot.json');
+      }
+    } catch (error) {
+      setSnapshotStatus({ message: (error as Error).message, error: true });
+    } finally {
+      setSnapshotBusy(false);
+    }
   }
   return <div className="stack">
     <section className="panel"><div className="panel-title"><div><h2>Azure resource evidence</h2><p>{record.evidence.description} · Simulation</p></div><FlaskConical size={18} /></div>
-      <dl className="evidence-grid panel-content"><div><dt>Container Registry</dt><dd>{record.request.registry}</dd></div>
+      <dl className="evidence-grid panel-content"><div><dt>Container Registry</dt><dd>{record.evidence.registry_login ?? 'Unknown'}</dd></div>
         <div><dt>Permission mode</dt><dd>{record.evidence.registry_mode ?? 'Unknown'}</dd></div>
         <div><dt>User-assigned identity</dt><dd>{record.evidence.identity?.resource_id ?? 'Unavailable'}</dd></div>
         <div><dt>Log Analytics</dt><dd>{record.evidence.workspace ?? 'Unavailable'}</dd></div></dl></section>
+    <section className="panel drift-panel"><div className="panel-title"><div><h2>Desired vs. observed configuration</h2>
+      <p>Request settings compared with the independent Azure snapshot.</p></div>
+      <div className="heading-actions"><button className="secondary" disabled={snapshotBusy} onClick={() => void snapshot()}><Download size={16} /> Export snapshot</button>
+        <button className="secondary" disabled={snapshotBusy || locked} onClick={() => input.current?.click()}><Upload size={16} /> Import snapshot</button>
+        <input type="file" ref={input} aria-label="Synthetic snapshot JSON" accept=".json,application/json" hidden onChange={event => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) void snapshot(file);
+        }} />
+      </div></div>
+      {snapshotStatus && <div className="snapshot-feedback"><p className={'notice' + (snapshotStatus.error ? ' error' : '')}
+        role={snapshotStatus.error ? 'alert' : 'status'}>{snapshotStatus.message}</p></div>}
+      <div className="table-scroll"><table><thead><tr><th>Setting</th><th>Desired</th><th>Observed</th><th>Status</th></tr></thead>
+        <tbody>{record.comparison.map(row => <tr key={row.id}><th scope="row">{row.label}</th><td>{row.desired}</td>
+          <td>{row.observed}</td><td><Status value={row.status} /></td></tr>)}</tbody></table></div>
+    </section>
     <section className="panel"><div className="panel-title"><div><h2>Application deployment parameters</h2><p>Generate ARM parameter JSON for the repository’s Azure Bicep template.</p></div>
       <button className="secondary" onClick={generate}><Braces size={16} /> Generate parameters</button></div>
       {message && <p className="notice error" role="alert">{message}</p>}
-      {parameters && <div className="panel-content"><pre>{parameters}</pre><button className="secondary" onClick={download}><Download size={16} /> Download JSON</button></div>}
+      {parameters && <div className="panel-content"><pre>{parameters}</pre><button className="secondary" onClick={() =>
+        downloadJson(parameters, record.request.app_name + '.parameters.json')}><Download size={16} /> Download JSON</button></div>}
     </section>
   </div>;
 }

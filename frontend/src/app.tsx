@@ -5,6 +5,7 @@ import {
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { Deployments, Governance, Infrastructure, Readiness, RecordPicker, RequestForm, ScenarioDialog } from './details';
+import { GuidedDemo } from './guided';
 import { capitalize, environments } from './types';
 import type { DeploymentRequest, Environment, Page, Workspace } from './types';
 import { Empty, EventList, Heading, Overview, RequestTable, Status } from './ui';
@@ -32,7 +33,9 @@ export function App() {
   const [filter, setFilter] = useState<Environment | 'all'>('all');
   const [menu, setMenu] = useState(false);
   const [requestDetail, setRequestDetail] = useState(false);
+  const [auditId, setAuditId] = useState('');
   const record = data?.requests.find(item => item.id === selected) ?? data?.requests[0];
+  const auditRecord = data?.requests.find(item => item.id === auditId);
 
   useEffect(() => {
     function updatePage() { setPage(currentPage()); }
@@ -43,7 +46,7 @@ export function App() {
 
   function navigate(next: Page) {
     window.location.hash = navigation.find(item => item.name === next)!.hash;
-    setPage(next); setForm(null); setRequestDetail(false); setMenu(false);
+    setPage(next); setForm(null); setRequestDetail(false); setMenu(false); setAuditId('');
     window.scrollTo({ top: 0 });
   }
 
@@ -75,6 +78,20 @@ export function App() {
 
   function action(name: string) {
     if (record) void mutate('/requests/' + record.id + '/' + name, { method: 'POST' });
+  }
+
+  function startDemo(previous?: string) {
+    void mutate(previous ? '/demo/' + previous + '/reset' : '/demo', { method: 'POST' }, id => open(id));
+  }
+
+  function audit() {
+    if (!record) return;
+    navigate('Activity');
+    setAuditId(record.id);
+  }
+
+  async function refresh() {
+    setData(await api<Workspace>('/workspace'));
   }
 
   function save(value: DeploymentRequest) {
@@ -114,6 +131,7 @@ export function App() {
         {!data && !error && <div className="panel"><Empty>Loading workspace…</Empty></div>}
         {!data && error && <button className="secondary" onClick={() => window.location.reload()}>Retry connection</button>}
         {data && page === 'Overview' && <Overview data={data} open={id => open(id)} scenario={() => setScenarioDialog(true)}
+          startDemo={() => startDemo()} busy={busy}
           browse={next => next === 'Deployment Requests' ? requests('all') : navigate(next)} create={create} environment={requests} />}
         {data && page === 'Deployment Requests' && (form
           ? <RequestForm key={form + (form === 'edit' ? record?.id : '')} initial={form === 'edit' && record ? record.request : data.defaults}
@@ -142,13 +160,20 @@ export function App() {
             <button className="secondary" onClick={() => setScenarioDialog(true)}><FlaskConical size={16} /> Demo scenarios</button>
           </Heading>
           <RecordPicker records={data.requests} record={record} select={setSelected} />
-          {record && page === 'Readiness Checks' && <Readiness key={record.id} record={record} action={action} busy={busy} next={() => navigate('Deployments')} />}
-          {record && page === 'Infrastructure' && <Infrastructure key={record.id} record={record} />}
-          {record && page === 'Deployments' && <Deployments record={record} action={action} busy={busy} />}
+          {record && page === 'Readiness Checks' && <Readiness key={record.id} record={record} action={action} busy={busy}
+            next={() => navigate('Deployments')} resetDemo={() => startDemo(record.id)} />}
+          {record && page === 'Infrastructure' && <Infrastructure key={record.id} record={record} refresh={refresh} />}
+          {record && page === 'Deployments' && <>
+            {record.guided && <GuidedDemo record={record} reset={() => startDemo(record.id)} audit={audit} busy={busy} />}
+            <Deployments record={record} action={action} busy={busy} />
+          </>}
         </>}
         {data && page === 'Governance' && <><Heading title="Governance" description="Review the example controls used by the readiness engine." /><Governance data={data} /></>}
         {data && page === 'Activity' && <><Heading title="Activity" description="Follow validation runs, configuration updates, and simulated Azure changes." />
-          <section className="panel"><div className="panel-title"><h2>Workspace events</h2></div><EventList events={data.activity} open={id => open(id)} /></section></>}
+          {auditRecord?.guided && <GuidedDemo record={auditRecord} reset={() => startDemo(auditRecord.id)} busy={busy} />}
+          <section className="panel"><div className="panel-title"><h2>{auditRecord ? 'Guided demo audit history' : 'Workspace events'}</h2>
+            {auditRecord && <button className="secondary" onClick={() => setAuditId('')}>Show all events</button>}</div>
+            <EventList events={auditRecord ? data.activity.filter(event => event.request_id === auditRecord.id) : data.activity} open={id => open(id)} /></section></>}
         {data && scenarioDialog && <ScenarioDialog scenarios={data.scenarios} close={() => setScenarioDialog(false)} select={selectScenario} busy={busy} />}
       </main>
     </div>
